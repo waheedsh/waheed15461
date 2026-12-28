@@ -1,0 +1,2655 @@
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Check whether the user is logged in.
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Check whether the signed-in user owns a document.
+    function isOwner(uid) {
+      return isSignedIn()
+        && request.auth.uid == uid;
+    }
+
+    // Check whether the user has the admin role.
+    function isAdmin() {
+      return isSignedIn()
+        && exists(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        )
+        && get(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        ).data.role is string
+        && get(
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        ).data.role.lower() == 'admin';
+    }
+
+    function isHallOwner() {
+      return isSignedIn()
+        && exists(
+        /databases/$(database)/documents/users/$(request.auth.uid)
+        )
+        && get(
+        /databases/$(database)/documents/users/$(request.auth.uid)
+        ).data.role is string
+        && get(
+        /databases/$(database)/documents/users/$(request.auth.uid)
+        ).data.role.lower() == 'hallowner';
+    }
+
+    function booking(bookingId) {
+      return get(
+        /databases/$(database)/documents/bookings/$(bookingId)
+      ).data;
+    }
+
+    function bookingAfter(bookingId) {
+      return getAfter(
+        /databases/$(database)/documents/bookings/$(bookingId)
+      ).data;
+    }
+
+    function bookingHallMatchesOwner(bookingId) {
+      return exists(
+          /databases/$(database)/documents/bookings/$(bookingId)
+        )
+        && booking(bookingId).hallId is string
+        && exists(
+          /databases/$(database)/documents/halls/$(booking(bookingId).hallId)
+        )
+        && get(
+          /databases/$(database)/documents/halls/$(booking(bookingId).hallId)
+        ).data.ownerId == booking(bookingId).ownerId;
+    }
+
+    function bookingAfterHallMatchesOwner(bookingId) {
+      return existsAfter(
+          /databases/$(database)/documents/bookings/$(bookingId)
+        )
+        && bookingAfter(bookingId).hallId is string
+        && exists(
+          /databases/$(database)/documents/halls/$(bookingAfter(bookingId).hallId)
+        )
+        && get(
+          /databases/$(database)/documents/halls/$(bookingAfter(bookingId).hallId)
+        ).data.ownerId == bookingAfter(bookingId).ownerId;
+    }
+
+    function paymentMethodIsEnabled(paymentMethodId) {
+      return exists(
+          /databases/$(database)/documents/system_config/payment_methods
+        )
+        && get(
+          /databases/$(database)/documents/system_config/payment_methods
+        ).data[paymentMethodId].enabled == true;
+    }
+
+    function paymentMethodIsConfigured(paymentMethodId) {
+      return exists(
+          /databases/$(database)/documents/system_config/payment_methods
+        )
+        && get(
+          /databases/$(database)/documents/system_config/payment_methods
+        ).data[paymentMethodId] is map
+        && get(
+          /databases/$(database)/documents/system_config/payment_methods
+        ).data[paymentMethodId].enabled == true
+        && get(
+          /databases/$(database)/documents/system_config/payment_methods
+        ).data[paymentMethodId].accountHolder is string
+        && get(
+          /databases/$(database)/documents/system_config/payment_methods
+        ).data[paymentMethodId].accountHolder.size() > 0
+        && get(
+          /databases/$(database)/documents/system_config/payment_methods
+        ).data[paymentMethodId].accountNumber is string
+        && get(
+          /databases/$(database)/documents/system_config/payment_methods
+        ).data[paymentMethodId].accountNumber.size() > 0
+        && (
+          paymentMethodId != 'bank_transfer'
+          || (
+            get(
+              /databases/$(database)/documents/system_config/payment_methods
+            ).data[paymentMethodId].bankName is string
+            && get(
+              /databases/$(database)/documents/system_config/payment_methods
+            ).data[paymentMethodId].bankName.size() > 0
+          )
+        );
+    }
+
+    function validOwnerPaymentMethod(methodId) {
+      return request.resource.data[methodId] is map
+        && request.resource.data[methodId].keys().hasOnly([
+          'enabled',
+          'accountHolder',
+          'accountNumber',
+          'bankName',
+          'branchName',
+          'instructions'
+        ])
+        && request.resource.data[methodId].enabled is bool
+        && request.resource.data[methodId].accountHolder is string
+        && request.resource.data[methodId].accountHolder.size() <= 160
+        && request.resource.data[methodId].accountNumber is string
+        && request.resource.data[methodId].accountNumber.size() <= 160
+        && request.resource.data[methodId].bankName is string
+        && request.resource.data[methodId].bankName.size() <= 160
+        && request.resource.data[methodId].branchName is string
+        && request.resource.data[methodId].branchName.size() <= 160
+        && request.resource.data[methodId].instructions is string
+        && request.resource.data[methodId].instructions.size() <= 500
+        && (
+          !request.resource.data[methodId].enabled
+          || (
+            request.resource.data[methodId].accountHolder.size() > 0
+            && request.resource.data[methodId].accountNumber.size() > 0
+            && (
+              methodId != 'bank_transfer'
+              || request.resource.data[methodId].bankName.size() > 0
+            )
+          )
+        );
+    }
+
+    function validOwnerPaymentMethodsConfig() {
+      return request.resource.data.keys().hasOnly([
+          'easypaisa',
+          'jazzcash',
+          'bank_transfer',
+          'version',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && validOwnerPaymentMethod('easypaisa')
+        && validOwnerPaymentMethod('jazzcash')
+        && validOwnerPaymentMethod('bank_transfer')
+        && request.resource.data.version is int
+        && request.resource.data.version > 0
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.updatedBy == request.auth.uid;
+    }
+
+    function validHallProfile(profile) {
+      return profile is map
+        && profile.keys().hasOnly([
+          'category',
+          'province',
+          'country',
+          'area',
+          'landmark',
+          'road',
+          'plusCode',
+          'phoneNumbers',
+          'whatsappNumber',
+          'email',
+          'facebookUrl',
+          'tiktokUrl',
+          'venueListingUrl',
+          'publicLinksVerified',
+          'services',
+          'serviceCatalog',
+          'servicesVerified',
+          'verificationSections',
+          'pricing',
+          'cancellationPolicy',
+          'minimumCapacity',
+          'maximumCapacity',
+          'numberOfHalls',
+          'indoorOutdoor',
+          'parkingAvailable',
+          'parkingCapacity',
+          'airConditioning',
+          'stageAvailable',
+          'stageAvailabilityNote',
+          'cateringAvailable',
+          'cateringAvailabilityNote',
+          'decorationAvailable',
+          'eventTypes',
+          'openingHours',
+          'gallery',
+          'contactVerified',
+          'venueDetailsVerified'
+        ])
+        && profile.category is string && profile.category.size() <= 100
+        && profile.province is string && profile.province.size() <= 100
+        && profile.country is string && profile.country.size() <= 100
+        && profile.area is string && profile.area.size() <= 160
+        && profile.landmark is string && profile.landmark.size() <= 160
+        && profile.road is string && profile.road.size() <= 200
+        && profile.plusCode is string && profile.plusCode.size() <= 40
+        && profile.phoneNumbers is list && profile.phoneNumbers.size() <= 3
+        && profile.whatsappNumber is string
+        && profile.whatsappNumber.size() <= 40
+        && profile.email is string && profile.email.size() <= 200
+        && profile.facebookUrl is string && profile.facebookUrl.size() <= 500
+        && profile.tiktokUrl is string && profile.tiktokUrl.size() <= 500
+        && profile.venueListingUrl is string
+        && profile.venueListingUrl.size() <= 500
+        && profile.publicLinksVerified is bool
+        && profile.services is list && profile.services.size() <= 30
+        && (
+          !('serviceCatalog' in profile)
+          || (
+            profile.serviceCatalog is list
+            && profile.serviceCatalog.size() <= 50
+          )
+        )
+        && profile.servicesVerified is bool
+        && profile.cancellationPolicy is string
+        && profile.cancellationPolicy.size() <= 1000
+        && (
+          !('verificationSections' in profile)
+          || (
+            profile.verificationSections is map
+            && profile.verificationSections.keys().hasOnly([
+              'basicInfo',
+              'venueDetails',
+              'services',
+              'pricing',
+              'gallery'
+            ])
+          )
+        )
+        && profile.pricing is map
+        && profile.pricing.keys().hasOnly([
+          'perHeadCatering',
+          'hallRental',
+          'decoration',
+          'serviceCharges',
+          'taxCharges',
+          'advanceBooking',
+          'totalPackage',
+          'packages'
+        ])
+        && (
+          profile.pricing.perHeadCatering == null
+          || (profile.pricing.perHeadCatering is number
+            && profile.pricing.perHeadCatering >= 0)
+        )
+        && (
+          profile.pricing.hallRental == null
+          || (profile.pricing.hallRental is number
+            && profile.pricing.hallRental >= 0)
+        )
+        && (
+          profile.pricing.decoration == null
+          || (profile.pricing.decoration is number
+            && profile.pricing.decoration >= 0)
+        )
+        && (
+          profile.pricing.serviceCharges == null
+          || (profile.pricing.serviceCharges is number
+            && profile.pricing.serviceCharges >= 0)
+        )
+        && (
+          profile.pricing.taxCharges == null
+          || (profile.pricing.taxCharges is number
+            && profile.pricing.taxCharges >= 0)
+        )
+        && (
+          profile.pricing.advanceBooking == null
+          || (profile.pricing.advanceBooking is number
+            && profile.pricing.advanceBooking >= 0)
+        )
+        && (
+          profile.pricing.totalPackage == null
+          || (profile.pricing.totalPackage is number
+            && profile.pricing.totalPackage >= 0)
+        )
+        && profile.pricing.packages is list
+        && profile.pricing.packages.size() <= 20
+        && (
+          profile.minimumCapacity == null
+          || (profile.minimumCapacity is int && profile.minimumCapacity >= 0)
+        )
+        && (
+          profile.maximumCapacity == null
+          || (profile.maximumCapacity is int && profile.maximumCapacity >= 0)
+        )
+        && (
+          profile.numberOfHalls == null
+          || (profile.numberOfHalls is int && profile.numberOfHalls >= 0)
+        )
+        && (
+          profile.minimumCapacity == null
+          || profile.maximumCapacity == null
+          || profile.minimumCapacity <= profile.maximumCapacity
+        )
+        && profile.indoorOutdoor is string && profile.indoorOutdoor.size() <= 80
+        && (
+          profile.parkingAvailable == null
+          || profile.parkingAvailable is bool
+        )
+        && (
+          !('parkingCapacity' in profile)
+          || profile.parkingCapacity == null
+          || (profile.parkingCapacity is int && profile.parkingCapacity >= 0)
+        )
+        && (
+          profile.airConditioning == null
+          || profile.airConditioning is bool
+        )
+        && (profile.stageAvailable == null || profile.stageAvailable is bool)
+        && (
+          !('stageAvailabilityNote' in profile)
+          || (
+            profile.stageAvailabilityNote is string
+            && profile.stageAvailabilityNote.size() <= 200
+          )
+        )
+        && (
+          profile.cateringAvailable == null
+          || profile.cateringAvailable is bool
+        )
+        && (
+          !('cateringAvailabilityNote' in profile)
+          || (
+            profile.cateringAvailabilityNote is string
+            && profile.cateringAvailabilityNote.size() <= 200
+          )
+        )
+        && (
+          profile.decorationAvailable == null
+          || profile.decorationAvailable is bool
+        )
+        && profile.eventTypes is list && profile.eventTypes.size() <= 30
+        && profile.openingHours is string && profile.openingHours.size() <= 300
+        && profile.gallery is list && profile.gallery.size() <= 30
+        && profile.contactVerified is bool
+        && (
+          !('venueDetailsVerified' in profile)
+          || profile.venueDetailsVerified is bool
+        )
+        && (
+          !profile.contactVerified
+          || (
+            profile.phoneNumbers.size() > 0
+            || profile.whatsappNumber.size() > 0
+            || profile.email.size() > 0
+          )
+        )
+        && (
+          profile.contactVerified
+          || (
+            profile.phoneNumbers.size() == 0
+            && profile.whatsappNumber == ''
+            && profile.email == ''
+          )
+        );
+    }
+
+    function validVerificationSection(section) {
+        return section is map
+          && section.keys().hasOnly([
+            'status',
+            'ownerId',
+            'adminId',
+            'reason',
+            'ownerConfirmedAt',
+            'decidedAt'
+          ])
+          && section.get('status', 'not_submitted') in [
+            'not_submitted',
+            'pending_owner_confirmation',
+            'owner_confirmed',
+            'admin_verification_pending',
+            'pending_reconfirmation',
+            'verified',
+            'rejected',
+            'needs_correction'
+          ]
+          && section.get('ownerId', '') is string
+          && section.get('adminId', '') is string
+          && section.get('reason', '') is string
+          && section.get('reason', '').size() <= 1000
+          && (
+            section.get('ownerConfirmedAt', null) == null
+            || section.get('ownerConfirmedAt', null) is timestamp
+          )
+          && (
+            section.get('decidedAt', null) == null
+            || section.get('decidedAt', null) is timestamp
+          );
+    }
+
+    function validHallVerification(verification) {
+        return verification is map
+          && verification.keys().hasOnly([
+            'basicInfo',
+            'venueDetails',
+            'services',
+            'pricing',
+            'gallery'
+          ])
+          && (
+            !('basicInfo' in verification)
+            || validVerificationSection(verification.basicInfo)
+          )
+          && (
+            !('venueDetails' in verification)
+            || validVerificationSection(verification.venueDetails)
+          )
+          && (
+            !('services' in verification)
+            || validVerificationSection(verification.services)
+          )
+          && (
+            !('pricing' in verification)
+            || validVerificationSection(verification.pricing)
+          )
+          && (
+            !('gallery' in verification)
+            || validVerificationSection(verification.gallery)
+          );
+    }
+
+    function validOwnerHallProfileUpdate(profile) {
+      return profile is map
+        && profile.keys().hasOnly([
+          'category',
+          'province',
+          'country',
+          'area',
+          'landmark',
+          'road',
+          'plusCode',
+          'phoneNumbers',
+          'whatsappNumber',
+          'email',
+          'facebookUrl',
+          'tiktokUrl',
+          'venueListingUrl',
+          'publicLinksVerified',
+          'services',
+          'serviceCatalog',
+          'servicesVerified',
+          'verificationSections',
+          'pricing',
+          'cancellationPolicy',
+          'minimumCapacity',
+          'maximumCapacity',
+          'numberOfHalls',
+          'indoorOutdoor',
+          'parkingAvailable',
+          'parkingCapacity',
+          'airConditioning',
+          'stageAvailable',
+          'stageAvailabilityNote',
+          'cateringAvailable',
+          'cateringAvailabilityNote',
+          'decorationAvailable',
+          'eventTypes',
+          'openingHours',
+          'gallery',
+          'contactVerified',
+          'venueDetailsVerified'
+        ])
+        && profile.services is list
+        && profile.services.size() <= 30
+        && profile.serviceCatalog is list
+        && profile.serviceCatalog.size() <= 50
+        && profile.gallery is list
+        && profile.gallery.size() <= 30
+        && profile.verificationSections is map
+        && profile.verificationSections.keys().hasOnly([
+          'basicInfo',
+          'venueDetails',
+          'services',
+          'pricing',
+          'gallery'
+        ])
+        && (
+          profile.minimumCapacity == null
+          || (
+            profile.minimumCapacity is int
+            && profile.minimumCapacity >= 0
+          )
+        )
+        && (
+          profile.maximumCapacity == null
+          || (
+            profile.maximumCapacity is int
+            && profile.maximumCapacity >= 0
+          )
+        )
+        && (
+          profile.minimumCapacity == null
+          || profile.maximumCapacity == null
+          || profile.minimumCapacity <= profile.maximumCapacity
+        )
+        && (
+          !('parkingCapacity' in profile)
+          || profile.parkingCapacity == null
+          || (
+            profile.parkingCapacity is int
+            && profile.parkingCapacity >= 0
+          )
+        )
+        && profile.venueDetailsVerified is bool
+        && profile.pricing is map
+        && profile.pricing.keys().hasOnly([
+          'perHeadCatering',
+          'hallRental',
+          'decoration',
+          'serviceCharges',
+          'taxCharges',
+          'advanceBooking',
+          'totalPackage',
+          'packages'
+        ])
+        && (
+          profile.pricing.hallRental == null
+          || (
+            profile.pricing.hallRental is number
+            && profile.pricing.hallRental >= 0
+          )
+        );
+    }
+
+    function ownerVerificationSectionSafe(oldSections, newSections, key) {
+        let oldSection = oldSections.get(key, {});
+        let newSection = newSections.get(key, {});
+        let status = newSection.get('status', 'not_submitted');
+        return newSection == oldSection
+          || (
+            newSection is map
+            && newSection.keys().hasOnly([
+              'status',
+              'ownerId',
+              'adminId',
+              'reason',
+              'ownerConfirmedAt',
+              'decidedAt'
+            ])
+            && status in [
+              'pending_owner_confirmation',
+              'owner_confirmed',
+              'admin_verification_pending',
+              'pending_reconfirmation'
+            ]
+            && newSection.get('ownerId', '') == request.auth.uid
+            && newSection.get('adminId', '') == ''
+            && newSection.get('reason', '') == ''
+            && newSection.get('decidedAt', null) == null
+            && (
+              status in ['owner_confirmed', 'admin_verification_pending']
+              && newSection.get('ownerConfirmedAt', null) == request.time
+              || (
+                status in [
+                  'pending_owner_confirmation',
+                  'pending_reconfirmation'
+                ]
+                && newSection.get('ownerConfirmedAt', null)
+                  == oldSection.get('ownerConfirmedAt', null)
+              )
+            )
+          );
+    }
+
+    function ownerVerificationSafe(oldProfile, newProfile) {
+        let oldSections = oldProfile.get('verificationSections', {});
+        let newSections = newProfile.get('verificationSections', {});
+        return newSections is map
+          && newSections.keys().hasOnly([
+            'basicInfo',
+            'venueDetails',
+            'services',
+            'pricing',
+            'gallery'
+          ])
+          && ownerVerificationSectionSafe(oldSections, newSections, 'basicInfo')
+          && ownerVerificationSectionSafe(oldSections, newSections, 'venueDetails')
+          && ownerVerificationSectionSafe(oldSections, newSections, 'services')
+          && ownerVerificationSectionSafe(oldSections, newSections, 'pricing')
+          && ownerVerificationSectionSafe(oldSections, newSections, 'gallery');
+    }
+
+    function adminSectionDecisionSafe(oldSections, newSections, key) {
+        let oldSection = oldSections.get(key, {});
+        let newSection = newSections.get(key, {});
+        return oldSection == newSection
+          || (
+            validVerificationSection(newSection)
+            &&
+            oldSection.get('status', 'not_submitted')
+              == 'admin_verification_pending'
+            && newSection.get('status', '') in [
+              'verified',
+              'rejected',
+              'needs_correction'
+            ]
+            && newSection.get('ownerId', '') == oldSection.get('ownerId', '')
+            && newSection.get('ownerConfirmedAt', null)
+              == oldSection.get('ownerConfirmedAt', null)
+            && newSection.get('adminId', '') == request.auth.uid
+            && newSection.get('decidedAt', null) == request.time
+            && (
+              newSection.get('status', '') == 'verified'
+              || newSection.get('reason', '').size() > 0
+            )
+          );
+    }
+
+    function adminVerificationSafe(oldProfile, newProfile) {
+        let oldSections = oldProfile.get('verificationSections', {});
+        let newSections = newProfile.get('verificationSections', {});
+        return newSections is map
+          && newSections.keys().hasOnly([
+            'basicInfo',
+            'venueDetails',
+            'services',
+            'pricing',
+            'gallery'
+          ])
+          && adminSectionDecisionSafe(oldSections, newSections, 'basicInfo')
+          && adminSectionDecisionSafe(oldSections, newSections, 'venueDetails')
+          && adminSectionDecisionSafe(oldSections, newSections, 'services')
+          && adminSectionDecisionSafe(oldSections, newSections, 'pricing')
+          && adminSectionDecisionSafe(oldSections, newSections, 'gallery');
+    }
+
+    function hallSectionsAllVerified(profile) {
+      let sections = profile.get('verificationSections', {});
+      return sections.get('basicInfo', {}).get('status', '') == 'verified'
+          && sections.get('venueDetails', {}).get('status', '') == 'verified'
+          && sections.get('services', {}).get('status', '') == 'verified'
+          && sections.get('pricing', {}).get('status', '') == 'verified'
+          && sections.get('gallery', {}).get('status', '') == 'verified';
+    }
+
+    function ownerSectionsUnverified(profile) {
+      let sections = profile.get('verificationSections', {});
+      return sections.get('basicInfo', {}).get('status', '') != 'verified'
+        && sections.get('venueDetails', {}).get('status', '') != 'verified'
+        && sections.get('services', {}).get('status', '') != 'verified'
+        && sections.get('pricing', {}).get('status', '') != 'verified'
+        && sections.get('gallery', {}).get('status', '') != 'verified';
+    }
+
+    function ownerPaymentMethodIsEnabled(ownerId, bookingId, paymentMethodId) {
+      return exists(
+          /databases/$(database)/documents/bookings/$(bookingId)/owner_payment_methods/current
+        )
+        && exists(
+          /databases/$(database)/documents/owner_payment_methods/$(ownerId)
+        )
+        && get(
+          /databases/$(database)/documents/bookings/$(bookingId)/owner_payment_methods/current
+        ).data.configVersion == get(
+          /databases/$(database)/documents/owner_payment_methods/$(ownerId)
+        ).data.version
+        && get(
+          /databases/$(database)/documents/bookings/$(bookingId)/owner_payment_methods/current
+        ).data[paymentMethodId] is map
+        && get(
+          /databases/$(database)/documents/bookings/$(bookingId)/owner_payment_methods/current
+        ).data[paymentMethodId].enabled == true
+        && get(
+          /databases/$(database)/documents/bookings/$(bookingId)/owner_payment_methods/current
+        ).data[paymentMethodId].accountHolder is string
+        && get(
+          /databases/$(database)/documents/bookings/$(bookingId)/owner_payment_methods/current
+        ).data[paymentMethodId].accountHolder.size() > 0
+        && get(
+          /databases/$(database)/documents/bookings/$(bookingId)/owner_payment_methods/current
+        ).data[paymentMethodId].accountNumber is string
+        && get(
+          /databases/$(database)/documents/bookings/$(bookingId)/owner_payment_methods/current
+        ).data[paymentMethodId].accountNumber.size() > 0
+        && (
+          paymentMethodId != 'bank_transfer'
+          || (
+            get(
+              /databases/$(database)/documents/bookings/$(bookingId)/owner_payment_methods/current
+            ).data[paymentMethodId].bankName is string
+            && get(
+              /databases/$(database)/documents/bookings/$(bookingId)/owner_payment_methods/current
+            ).data[paymentMethodId].bankName.size() > 0
+          )
+        );
+    }
+
+    // Public-to-signed-in customers because active receiving details are
+    // required to submit manual payments. Only administrators may change them.
+    match /system_config/{configId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Owner payout accounts are private to the Owner and are copied into
+    // approved bookings as customer-scoped payment instructions.
+    match /owner_payment_methods/{ownerId} {
+      allow get: if isAdmin()
+        || (isHallOwner() && request.auth.uid == ownerId);
+      allow list: if false;
+      allow create: if isHallOwner()
+        && request.auth.uid == ownerId
+        && validOwnerPaymentMethodsConfig()
+        && request.resource.data.version == 1;
+      allow update: if isHallOwner()
+        && request.auth.uid == ownerId
+        && validOwnerPaymentMethodsConfig()
+        && (
+          (
+            resource.data.get('version', 0) == null
+            && request.resource.data.version == 1
+          )
+          || (
+            resource.data.get('version', 0) is number
+            && request.resource.data.version
+              == resource.data.get('version', 0) + 1
+          )
+        );
+      allow delete: if false;
+    }
+
+    // Platform receiving account is restricted to administrators and hall
+    // owners. It is never readable by customers.
+    match /platform_config/{configId} {
+      allow read: if (isAdmin() || isHallOwner())
+        && configId == 'commission_account';
+      allow create, update: if isAdmin()
+        && configId == 'commission_account';
+      allow delete: if false;
+    }
+
+    // USERS
+    match /users/{userId} {
+      function validOwnerWhatsappUpdate() {
+        return isOwner(userId)
+          && resource.data.get('role', '').lower() == 'hallowner'
+          && request.resource.data.get('role', '')
+            == resource.data.get('role', '')
+          && request.resource.data.get('uid', userId)
+            == resource.data.get('uid', userId)
+          && (!('uid' in resource.data) || resource.data.uid == userId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'ownerWhatsapp',
+            'updatedAt'
+          ])
+          && request.resource.data.ownerWhatsapp is string
+          && (
+            request.resource.data.ownerWhatsapp == ''
+            || request.resource.data.ownerWhatsapp.matches(
+              '^\\+[1-9][0-9]{7,14}$'
+            )
+          )
+          && request.resource.data.updatedAt == request.time;
+      }
+
+      // Users can read their own profile.
+      // Admins can read all user profiles.
+      allow read: if isOwner(userId) || isAdmin();
+
+      // Users can register as customers or hall owners.
+      // Users cannot register themselves as admins.
+      allow create: if isOwner(userId)
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.role in ['customer', 'hallOwner'];
+
+      // Admin can update profiles.
+      // Users cannot change their own UID or role.
+      allow update: if isAdmin()
+        || validOwnerWhatsappUpdate()
+        || (
+          isOwner(userId)
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.role == resource.data.role
+          && !request.resource.data.diff(resource.data).affectedKeys()
+            .hasAny(['ownerWhatsapp'])
+        );
+
+      // Only admins can delete user profiles.
+      allow delete: if isAdmin();
+
+      // Favorites are private to the user who owns this profile.
+      match /favorites/{hallId} {
+        function validFavoriteData() {
+          return request.resource.data.keys().hasOnly([
+              'hallId',
+              'hallName',
+              'imageUrl',
+              'location',
+              'city',
+              'price',
+              'capacity',
+              'rating',
+              'createdAt'
+            ])
+            && request.resource.data.keys().hasAll([
+              'hallId',
+              'hallName',
+              'imageUrl',
+              'location',
+              'city',
+              'price',
+              'capacity',
+              'rating',
+              'createdAt'
+            ])
+            && request.resource.data.hallId == hallId
+            && request.resource.data.hallName is string
+            && request.resource.data.imageUrl is string
+            && request.resource.data.location is string
+            && request.resource.data.city is string
+            && request.resource.data.price is number
+            && request.resource.data.capacity is number
+            && request.resource.data.rating is number
+            && request.resource.data.createdAt == request.time
+            && exists(
+              /databases/$(database)/documents/halls/$(hallId)
+            );
+        }
+
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && validFavoriteData();
+      }
+    }
+
+    // HALLS
+    match /halls/{hallId} {
+
+      // Customers can read only halls with no private contact number.
+      allow read: if isAdmin()
+        || (
+          isHallOwner()
+          && resource.data.ownerId == request.auth.uid
+        )
+        || (
+          isSignedIn()
+          && resource.data.get('ownerWhatsapp', '') == ''
+        );
+
+      // A hall owner can create a hall under their own UID.
+      allow create: if isSignedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.get('ownerWhatsapp', '') == ''
+        && request.resource.data.get('isActive', false) == true
+        && request.resource.data.get('isDeleted', false) == false
+        && (
+          !('profile' in request.resource.data)
+          || validHallProfile(request.resource.data.profile)
+        );
+
+      // Owners may edit hall details, but only admins may change availability
+      // or archive a hall. Hall documents are never physically deleted.
+      allow update: if (
+        (
+          isAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['isActive', 'isDeleted', 'updatedAt'])
+          && request.resource.data.get('isActive', false) is bool
+          && request.resource.data.get('isDeleted', false) is bool
+        )
+        || (
+          isAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['profile', 'isVerified', 'updatedAt'])
+          && (
+            request.resource.data.get('profile', {})
+              .diff(resource.data.get('profile', {})).affectedKeys()
+              .hasOnly(['verificationSections', 'venueDetailsVerified'])
+          )
+          && (
+            request.resource.data.get('profile', {})
+              .get('venueDetailsVerified', false) == false
+            || request.resource.data.get('profile', {})
+              .get('venueDetailsVerified', false)
+              == resource.data.get('profile', {})
+                .get('venueDetailsVerified', false)
+          )
+          && adminVerificationSafe(
+            resource.data.get('profile', {}),
+            request.resource.data.get('profile', {})
+          )
+          && (
+            request.resource.data.get('isVerified', false) == false
+            || hallSectionsAllVerified(
+              request.resource.data.get('profile', {})
+            )
+          )
+        )
+        || (
+          isSignedIn()
+          && resource.data.ownerId == request.auth.uid
+          && resource.data.get('isDeleted', false) != true
+          && request.resource.data.ownerId == resource.data.ownerId
+          && request.resource.data.get('ownerWhatsapp', '') == ''
+          && request.resource.data.get('isActive', false)
+            == resource.data.get('isActive', false)
+          && request.resource.data.get('isDeleted', false)
+            == resource.data.get('isDeleted', false)
+          && (
+            !('profile' in request.resource.data)
+            || validOwnerHallProfileUpdate(request.resource.data.profile)
+          )
+          && (
+            !('profile' in request.resource.data)
+            || !request.resource.data.profile.diff(
+              resource.data.get('profile', {})
+            ).affectedKeys().hasAny(['verificationSections'])
+            || ownerVerificationSafe(
+              resource.data.get('profile', {}),
+              request.resource.data.profile
+            )
+          )
+          && (
+            !request.resource.data.diff(resource.data).affectedKeys()
+              .hasAny([
+                'profile',
+                'name',
+                'location',
+                'city',
+                'description',
+                'imageUrl',
+                'capacity',
+                'price'
+              ])
+            || ownerSectionsUnverified(
+              request.resource.data.get('profile', {})
+            )
+          )
+          && (
+            !request.resource.data.diff(resource.data).affectedKeys()
+              .hasAny([
+                'profile',
+                'name',
+                'location',
+                'city',
+                'description',
+                'imageUrl'
+              ])
+            || request.resource.data.get('isVerified', false) == false
+          )
+          && (
+            request.resource.data.get('isVerified', false) == false
+            || resource.data.get('isVerified', false) == true
+          )
+        )
+      );
+      allow delete: if false;
+    }
+
+    // BOOKINGS
+    match /bookings/{bookingId} {
+
+      // Admin, booking customer, and assigned hall owner
+      // can read the booking.
+      allow read: if isAdmin()
+        || (
+          isSignedIn()
+          && resource.data.userId == request.auth.uid
+        )
+        || (
+          isSignedIn()
+          && resource.data.ownerId == request.auth.uid
+        );
+
+      // Customers can only submit unpaid pending booking requests.
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'Pending'
+        && request.resource.data.paymentStatus == 'Unpaid'
+        && request.resource.data.bookingId == bookingId
+        && request.resource.data.ownerId is string
+        && request.resource.data.hallId is string
+        && exists(
+          /databases/$(database)/documents/halls/$(request.resource.data.hallId)
+        )
+        && get(
+          /databases/$(database)/documents/halls/$(request.resource.data.hallId)
+        ).data.ownerId == request.resource.data.ownerId
+        && get(
+          /databases/$(database)/documents/halls/$(request.resource.data.hallId)
+        ).data.isActive == true
+        && get(
+          /databases/$(database)/documents/halls/$(request.resource.data.hallId)
+        ).data.get('isDeleted', false) == false
+        && request.resource.data.totalPrice is number
+        && request.resource.data.totalPrice >= 0
+        && (
+          !('eventTime' in request.resource.data)
+          || (
+            request.resource.data.eventTime is string
+            && request.resource.data.eventTime.size() <= 80
+          )
+        );
+
+      allow update: if (
+        isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status',
+          'updatedAt'
+        ])
+        && request.resource.data.status in [
+          'Pending',
+          'Approved',
+          'Confirmed',
+          'Rejected',
+          'Completed',
+          'Cancelled'
+        ]
+        && resource.data.paymentStatus != 'Pending Verification'
+      )
+        || (
+          isAdmin()
+          && resource.data.status == 'Approved'
+          && resource.data.paymentStatus == 'Pending Verification'
+          && resource.data.paymentId is string
+          && request.resource.data.status == 'Confirmed'
+          && request.resource.data.paymentStatus == 'Paid'
+          && request.resource.data.paymentId == resource.data.paymentId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status',
+            'paymentStatus',
+            'updatedAt'
+          ])
+          && existsAfter(
+            /databases/$(database)/documents/payments/$(resource.data.paymentId)
+          )
+          && getAfter(
+            /databases/$(database)/documents/payments/$(resource.data.paymentId)
+          ).data.paymentStatus == 'success'
+          && getAfter(
+            /databases/$(database)/documents/payments/$(resource.data.paymentId)
+          ).data.paymentMode in [
+            'manual_bank_transfer',
+            'manual_easypaisa',
+            'manual_jazzcash'
+          ]
+          && getAfter(
+            /databases/$(database)/documents/payments/$(resource.data.paymentId)
+          ).data.reviewedBy == request.auth.uid
+        )
+        || (
+          isAdmin()
+          && resource.data.status == 'Approved'
+          && resource.data.paymentStatus == 'Pending Verification'
+          && resource.data.paymentId is string
+          && request.resource.data.status == 'Approved'
+          && request.resource.data.paymentStatus == 'Pending'
+          && !('paymentId' in request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'paymentStatus',
+            'paymentId',
+            'updatedAt'
+          ])
+          && existsAfter(
+            /databases/$(database)/documents/payments/$(resource.data.paymentId)
+          )
+          && getAfter(
+            /databases/$(database)/documents/payments/$(resource.data.paymentId)
+          ).data.paymentStatus == 'failed'
+          && getAfter(
+            /databases/$(database)/documents/payments/$(resource.data.paymentId)
+          ).data.paymentMode in [
+            'manual_bank_transfer',
+            'manual_easypaisa',
+            'manual_jazzcash'
+          ]
+          && getAfter(
+            /databases/$(database)/documents/payments/$(resource.data.paymentId)
+          ).data.reviewedBy == request.auth.uid
+        )
+        || (
+          isSignedIn()
+          && resource.data.ownerId == request.auth.uid
+          && request.resource.data.ownerId == resource.data.ownerId
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status',
+            'paymentStatus',
+            'updatedAt'
+          ])
+          && (
+            (
+              resource.data.status == 'Pending'
+              && request.resource.data.status in ['Approved', 'Rejected']
+              && request.resource.data.paymentStatus == (
+                request.resource.data.status == 'Approved'
+                  ? 'Pending'
+                  : resource.data.paymentStatus
+              )
+              && exists(
+                /databases/$(database)/documents/halls/$(resource.data.hallId)
+              )
+              && get(
+                /databases/$(database)/documents/halls/$(resource.data.hallId)
+              ).data.ownerId == request.auth.uid
+            )
+            || (
+              resource.data.status == 'Confirmed'
+              && request.resource.data.status == 'Completed'
+              && resource.data.paymentStatus == 'Paid'
+              && request.resource.data.paymentStatus == 'Paid'
+              && exists(
+                /databases/$(database)/documents/halls/$(resource.data.hallId)
+              )
+              && get(
+                /databases/$(database)/documents/halls/$(resource.data.hallId)
+              ).data.ownerId == request.auth.uid
+            )
+          )
+        )
+        || (
+          isSignedIn()
+          && resource.data.userId == request.auth.uid
+          && resource.data.status in ['Pending', 'Approved']
+          && resource.data.paymentStatus in [
+            'Unpaid',
+            'Pending',
+            'Rejected',
+            'Failed'
+          ]
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status',
+            'updatedAt'
+          ])
+          && request.resource.data.status == 'Cancelled'
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.ownerId == resource.data.ownerId
+        )
+        || (
+          isSignedIn()
+          && resource.data.userId == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'paymentStatus',
+            'paymentId',
+            'updatedAt'
+          ])
+          && resource.data.status == 'Approved'
+          && resource.data.paymentStatus in ['Pending', 'Unpaid']
+          && request.resource.data.paymentStatus == 'Pending Verification'
+          && request.resource.data.paymentId is string
+          && request.resource.data.paymentId.size() > 0
+          && existsAfter(
+            /databases/$(database)/documents/payments/$(request.resource.data.paymentId)
+          )
+          && getAfter(
+            /databases/$(database)/documents/payments/$(request.resource.data.paymentId)
+          ).data.bookingId == bookingId
+          && getAfter(
+            /databases/$(database)/documents/payments/$(request.resource.data.paymentId)
+          ).data.customerId == request.auth.uid
+          && getAfter(
+            /databases/$(database)/documents/payments/$(request.resource.data.paymentId)
+          ).data.ownerId == resource.data.ownerId
+          && getAfter(
+            /databases/$(database)/documents/payments/$(request.resource.data.paymentId)
+          ).data.paymentMethod in ['Bank Transfer', 'Easypaisa', 'JazzCash']
+          && getAfter(
+            /databases/$(database)/documents/payments/$(request.resource.data.paymentId)
+          ).data.paymentStatus == 'pending_verification'
+          && getAfter(
+            /databases/$(database)/documents/payments/$(request.resource.data.paymentId)
+          ).data.paymentMode in [
+            'manual_bank_transfer',
+            'manual_easypaisa',
+            'manual_jazzcash'
+          ]
+          )
+          || (
+            isSignedIn()
+            && resource.data.userId == request.auth.uid
+            && resource.data.status == 'Approved'
+            && resource.data.paymentStatus in [
+              'Unpaid',
+              'Pending',
+              'Rejected',
+              'Failed'
+            ]
+            && request.resource.data.paymentStatus == 'Verification Pending'
+            && request.resource.data.paymentId is string
+            && request.resource.data.paymentId.size() > 0
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'paymentStatus',
+              'paymentId',
+              'updatedAt'
+            ])
+            && existsAfter(
+              /databases/$(database)/documents/payments/$(request.resource.data.paymentId)
+            )
+            && getAfter(
+              /databases/$(database)/documents/payments/$(request.resource.data.paymentId)
+            ).data.bookingId == bookingId
+            && getAfter(
+              /databases/$(database)/documents/payments/$(request.resource.data.paymentId)
+            ).data.customerId == request.auth.uid
+            && getAfter(
+              /databases/$(database)/documents/payments/$(request.resource.data.paymentId)
+            ).data.ownerId == resource.data.ownerId
+            && getAfter(
+              /databases/$(database)/documents/payments/$(request.resource.data.paymentId)
+            ).data.paymentStatus == 'pending_verification'
+            && getAfter(
+              /databases/$(database)/documents/payments/$(request.resource.data.paymentId)
+            ).data.paymentMode in [
+              'owner_manual_bank_transfer',
+              'owner_manual_easypaisa',
+              'owner_manual_jazzcash'
+            ]
+            && getAfter(
+              /databases/$(database)/documents/payments/$(request.resource.data.paymentId)
+            ).data.paymentMethod in [
+              'Bank Transfer',
+              'Easypaisa',
+              'JazzCash'
+            ]
+          )
+          || (
+            isSignedIn()
+            && resource.data.ownerId == request.auth.uid
+            && resource.data.status == 'Approved'
+            && resource.data.paymentStatus == 'Verification Pending'
+            && resource.data.paymentId is string
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status',
+              'paymentStatus',
+              'paymentId',
+              'updatedAt'
+            ])
+            && exists(
+              /databases/$(database)/documents/halls/$(resource.data.hallId)
+            )
+            && get(
+              /databases/$(database)/documents/halls/$(resource.data.hallId)
+            ).data.ownerId == request.auth.uid
+            && existsAfter(
+              /databases/$(database)/documents/payments/$(resource.data.paymentId)
+            )
+            && getAfter(
+              /databases/$(database)/documents/payments/$(resource.data.paymentId)
+            ).data.ownerId == request.auth.uid
+            && getAfter(
+              /databases/$(database)/documents/payments/$(resource.data.paymentId)
+            ).data.bookingId == bookingId
+            && getAfter(
+              /databases/$(database)/documents/payments/$(resource.data.paymentId)
+            ).data.paymentMode in [
+              'owner_manual_bank_transfer',
+              'owner_manual_easypaisa',
+              'owner_manual_jazzcash'
+            ]
+            && getAfter(
+              /databases/$(database)/documents/payments/$(resource.data.paymentId)
+            ).data.reviewedBy == request.auth.uid
+            && (
+              (
+                request.resource.data.status == 'Confirmed'
+                && request.resource.data.paymentStatus == 'Paid'
+                && request.resource.data.paymentId == resource.data.paymentId
+                && getAfter(
+                  /databases/$(database)/documents/payments/$(resource.data.paymentId)
+                ).data.paymentStatus == 'success'
+                && existsAfter(
+                  /databases/$(database)/documents/commissions/$(bookingId)
+                )
+                && getAfter(
+                  /databases/$(database)/documents/commissions/$(bookingId)
+                ).data.paymentId == resource.data.paymentId
+                && getAfter(
+                  /databases/$(database)/documents/commissions/$(bookingId)
+                ).data.ownerId == request.auth.uid
+              )
+              || (
+                request.resource.data.status == 'Approved'
+                && request.resource.data.paymentStatus == 'Rejected'
+                && !('paymentId' in request.resource.data)
+                && getAfter(
+                  /databases/$(database)/documents/payments/$(resource.data.paymentId)
+                ).data.paymentStatus == 'rejected'
+              )
+            )
+        );
+
+      // Only admins can delete bookings.
+      allow delete: if isAdmin();
+    }
+
+    match /bookings/{bookingId}/owner_payment_methods/{snapshotId} {
+      function currentBooking() {
+        return booking(bookingId);
+      }
+
+      function currentBookingAfter() {
+        return bookingAfter(bookingId);
+      }
+
+      function ownerConfigExists() {
+        return exists(
+          /databases/$(database)/documents/owner_payment_methods/$(request.auth.uid)
+        );
+      }
+
+      function snapshotMatchesOwnerConfig() {
+        return snapshotId == 'current'
+          && request.resource.data.keys().hasOnly([
+            'easypaisa',
+            'jazzcash',
+            'bank_transfer',
+            'configVersion',
+            'updatedAt'
+          ])
+          && ownerConfigExists()
+          && request.resource.data.easypaisa == get(
+            /databases/$(database)/documents/owner_payment_methods/$(request.auth.uid)
+          ).data.easypaisa
+          && request.resource.data.jazzcash == get(
+            /databases/$(database)/documents/owner_payment_methods/$(request.auth.uid)
+          ).data.jazzcash
+          && request.resource.data.bank_transfer == get(
+            /databases/$(database)/documents/owner_payment_methods/$(request.auth.uid)
+          ).data.bank_transfer
+          && request.resource.data.configVersion == get(
+            /databases/$(database)/documents/owner_payment_methods/$(request.auth.uid)
+          ).data.version
+          && request.resource.data.updatedAt == request.time
+          && currentBookingAfter().ownerId == request.auth.uid
+          && currentBookingAfter().status == 'Approved'
+          && currentBookingAfter().paymentStatus in [
+            'Unpaid',
+            'Pending',
+            'Rejected',
+            'Failed'
+          ]
+          && !('paymentId' in currentBookingAfter());
+      }
+
+      allow get: if snapshotId == 'current'
+        && (
+          isAdmin()
+          || (
+            isHallOwner()
+            && currentBooking().ownerId == request.auth.uid
+          )
+          || (
+            isSignedIn()
+            && currentBooking().userId == request.auth.uid
+            && currentBooking().status == 'Approved'
+            && currentBooking().paymentStatus in [
+              'Unpaid',
+              'Pending',
+              'Rejected',
+              'Failed'
+            ]
+            && (
+              !exists(
+                /databases/$(database)/documents/bookings/$(bookingId)/owner_payment_methods/current
+              )
+              || (
+                exists(
+                  /databases/$(database)/documents/owner_payment_methods/$(currentBooking().ownerId)
+                )
+                && resource.data.configVersion == get(
+                  /databases/$(database)/documents/owner_payment_methods/$(currentBooking().ownerId)
+                ).data.version
+              )
+            )
+          )
+        );
+      allow list: if false;
+      allow create, update: if isHallOwner()
+        && snapshotMatchesOwnerConfig();
+      allow delete: if false;
+    }
+
+    // A customer's booking-scoped contact document exposes only the number,
+    // and only while that customer has an approved booking with this owner.
+    match /bookings/{bookingId}/owner_contact/{contactId} {
+      function isApprovedBookingCustomer() {
+        return contactId == 'whatsapp'
+          && isSignedIn()
+          && booking(bookingId).userId == request.auth.uid
+          && bookingHallMatchesOwner(bookingId)
+          && booking(bookingId).status.lower() in [
+            'approved',
+            'confirmed',
+            'completed'
+          ];
+      }
+
+      function validOwnerWhatsapp() {
+        return request.resource.data.keys().hasOnly(['whatsappNumber'])
+          && request.resource.data.keys().hasAll(['whatsappNumber'])
+          && request.resource.data.whatsappNumber is string
+          && request.resource.data.whatsappNumber.matches(
+            '^\\+[1-9][0-9]{7,14}$'
+          )
+          && existsAfter(
+            /databases/$(database)/documents/users/$(request.auth.uid)
+          )
+          && getAfter(
+            /databases/$(database)/documents/users/$(request.auth.uid)
+          ).data.ownerWhatsapp == request.resource.data.whatsappNumber;
+      }
+
+      allow get: if isApprovedBookingCustomer();
+      allow list: if false;
+      allow create, update: if isHallOwner()
+        && bookingAfter(bookingId).ownerId == request.auth.uid
+        && bookingAfterHallMatchesOwner(bookingId)
+        && validOwnerWhatsapp();
+      allow delete: if isHallOwner()
+        && booking(bookingId).ownerId == request.auth.uid
+        && bookingHallMatchesOwner(bookingId);
+    }
+
+    // Booking-scoped private conversations between the booking customer and
+    // the owner of its assigned hall.
+    match /chats/{chatId} {
+      function chatUserHasRole(userId, role) {
+        return exists(
+            /databases/$(database)/documents/users/$(userId)
+          )
+          && get(
+            /databases/$(database)/documents/users/$(userId)
+          ).data.role is string
+          && get(
+            /databases/$(database)/documents/users/$(userId)
+          ).data.role.lower() == role;
+      }
+
+      function chatMatchesBooking(room) {
+        return room.bookingId == chatId
+          && exists(
+            /databases/$(database)/documents/bookings/$(chatId)
+          )
+          && room.customerId == booking(chatId).userId
+          && room.ownerId == booking(chatId).ownerId
+          && room.hallId == booking(chatId).hallId
+          && bookingHallMatchesOwner(chatId);
+      }
+
+      function isChatParticipant(room) {
+        return isSignedIn()
+          && room.keys().hasAll([
+            'bookingId',
+            'customerId',
+            'ownerId',
+            'hallId',
+            'participants'
+          ])
+          && chatMatchesBooking(room)
+          && room.participants == [room.customerId, room.ownerId]
+          && (
+            (
+              request.auth.uid == room.customerId
+              && chatUserHasRole(room.customerId, 'customer')
+            )
+            || (
+              request.auth.uid == room.ownerId
+              && chatUserHasRole(room.ownerId, 'hallowner')
+            )
+          );
+      }
+
+      function canReadMissingChatForCustomer() {
+        return isSignedIn()
+          && exists(
+            /databases/$(database)/documents/bookings/$(chatId)
+          )
+          && request.auth.uid == booking(chatId).userId
+          && bookingHallMatchesOwner(chatId)
+          && chatUserHasRole(request.auth.uid, 'customer');
+      }
+
+      function validChatCreate() {
+        let room = request.resource.data;
+        return room.keys().hasOnly([
+            'bookingId',
+            'hallId',
+            'hallName',
+            'customerId',
+            'customerName',
+            'ownerId',
+            'ownerName',
+            'participants',
+            'lastMessage',
+            'lastMessageId',
+            'lastMessageAt',
+            'unreadCountCustomer',
+            'unreadCountOwner',
+            'lastReadAtCustomer',
+            'lastReadAtOwner',
+            'createdAt',
+            'updatedAt'
+          ])
+          && room.keys().hasAll([
+            'bookingId',
+            'hallId',
+            'hallName',
+            'customerId',
+            'customerName',
+            'ownerId',
+            'ownerName',
+            'participants',
+            'lastMessage',
+            'lastMessageId',
+            'lastMessageAt',
+            'unreadCountCustomer',
+            'unreadCountOwner',
+            'lastReadAtCustomer',
+            'lastReadAtOwner',
+            'createdAt',
+            'updatedAt'
+          ])
+          && room.bookingId == chatId
+          && exists(
+            /databases/$(database)/documents/bookings/$(chatId)
+          )
+          && room.customerId == request.auth.uid
+          && room.customerId == booking(chatId).userId
+          && room.ownerId == booking(chatId).ownerId
+          && room.hallId == booking(chatId).hallId
+          && bookingHallMatchesOwner(chatId)
+          && room.customerId != room.ownerId
+          && chatUserHasRole(room.customerId, 'customer')
+          && chatUserHasRole(room.ownerId, 'hallowner')
+          && room.participants == [room.customerId, room.ownerId]
+          && room.customerName == booking(chatId).customerName
+          && room.hallName == booking(chatId).hallName
+          && room.ownerName == 'Hall Owner'
+          && room.lastMessage == ''
+          && room.lastMessageId == ''
+          && room.unreadCountCustomer == 0
+          && room.unreadCountOwner == 0
+          && room.createdAt == request.time
+          && room.updatedAt == request.time
+          && room.lastMessageAt == request.time
+          && room.lastReadAtCustomer == request.time
+          && room.lastReadAtOwner == request.time;
+      }
+
+      function parentChat() {
+        return get(
+          /databases/$(database)/documents/chats/$(chatId)
+        ).data;
+      }
+
+      function canAccessParentChat() {
+        return exists(
+            /databases/$(database)/documents/chats/$(chatId)
+          )
+          && isChatParticipant(parentChat());
+      }
+
+      function validMessageCreate() {
+        let room = parentChat();
+        let message = request.resource.data;
+        return canAccessParentChat()
+          && message.keys().hasOnly([
+            'senderId',
+            'senderName',
+            'recipientId',
+            'text',
+            'createdAt'
+          ])
+          && message.keys().hasAll([
+            'senderId',
+            'senderName',
+            'recipientId',
+            'text',
+            'createdAt'
+          ])
+          && message.senderId == request.auth.uid
+          && message.senderName is string
+          && message.senderName.size() > 0
+          && chatUserHasRole(message.senderId,
+            message.senderId == room.customerId ? 'customer' : 'hallowner')
+          && exists(
+            /databases/$(database)/documents/users/$(message.senderId)
+          )
+          && message.senderName == get(
+            /databases/$(database)/documents/users/$(message.senderId)
+          ).data.name
+          && message.recipientId == (
+            message.senderId == room.customerId
+              ? room.ownerId
+              : room.customerId
+          )
+          && message.text is string
+          && message.text.size() > 0
+          && message.text.size() <= 4000
+          && message.createdAt == request.time;
+      }
+
+      function validMessageRoomUpdate() {
+        let oldRoom = resource.data;
+        let newRoom = request.resource.data;
+        let senderIsCustomer = request.auth.uid == oldRoom.customerId;
+        let message = getAfter(
+          /databases/$(database)/documents/chats/$(chatId)/messages/$(newRoom.lastMessageId)
+        ).data;
+        return newRoom.diff(oldRoom).affectedKeys().hasOnly([
+            'lastMessage',
+            'lastMessageId',
+            'lastMessageAt',
+            'updatedAt',
+            'unreadCountCustomer',
+            'unreadCountOwner'
+          ])
+          && newRoom.lastMessageId is string
+          && newRoom.lastMessageId.size() > 0
+          && message.senderId == request.auth.uid
+          && message.recipientId == (
+            senderIsCustomer ? oldRoom.ownerId : oldRoom.customerId
+          )
+          && message.senderName == get(
+            /databases/$(database)/documents/users/$(request.auth.uid)
+          ).data.name
+          && message.text == newRoom.lastMessage
+          && message.createdAt == request.time
+          && newRoom.lastMessageAt == request.time
+          && newRoom.updatedAt == request.time
+          && newRoom.unreadCountCustomer == oldRoom.unreadCountCustomer
+            + (senderIsCustomer ? 0 : 1)
+          && newRoom.unreadCountOwner == oldRoom.unreadCountOwner
+            + (senderIsCustomer ? 1 : 0)
+          && newRoom.lastReadAtCustomer == oldRoom.lastReadAtCustomer
+          && newRoom.lastReadAtOwner == oldRoom.lastReadAtOwner;
+      }
+
+      function validReadStateUpdate() {
+        let changed = request.resource.data.diff(resource.data).affectedKeys();
+        let customerReading = request.auth.uid == resource.data.customerId;
+        return customerReading
+          ? changed.hasOnly([
+              'unreadCountCustomer',
+              'lastReadAtCustomer'
+            ])
+            && request.resource.data.unreadCountCustomer == 0
+            && request.resource.data.lastReadAtCustomer == request.time
+            && request.resource.data.unreadCountOwner
+              == resource.data.unreadCountOwner
+            && request.resource.data.lastReadAtOwner
+              == resource.data.lastReadAtOwner
+          : changed.hasOnly([
+              'unreadCountOwner',
+              'lastReadAtOwner'
+            ])
+            && request.resource.data.unreadCountOwner == 0
+            && request.resource.data.lastReadAtOwner == request.time
+            && request.resource.data.unreadCountCustomer
+              == resource.data.unreadCountCustomer
+            && request.resource.data.lastReadAtCustomer
+              == resource.data.lastReadAtCustomer;
+      }
+
+      allow get: if exists(
+          /databases/$(database)/documents/chats/$(chatId)
+        )
+        ? isChatParticipant(resource.data)
+        : canReadMissingChatForCustomer();
+      allow list: if isSignedIn()
+        && (
+          request.auth.uid == resource.data.customerId
+          || request.auth.uid == resource.data.ownerId
+        );
+      allow create: if isSignedIn() && validChatCreate();
+      allow update: if isChatParticipant(resource.data)
+        && (
+          validMessageRoomUpdate()
+          || validReadStateUpdate()
+        );
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        function parentChat() {
+          return get(
+            /databases/$(database)/documents/chats/$(chatId)
+          ).data;
+        }
+
+        function canAccessChat() {
+          return exists(
+              /databases/$(database)/documents/chats/$(chatId)
+            )
+            && isChatParticipant(parentChat());
+        }
+
+        allow get, list: if canAccessChat();
+        allow create: if validMessageCreate();
+        allow update, delete: if false;
+      }
+    }
+
+    // Payments are visible to admins and the booking's customer or owner.
+    // Customers can create only their own pending request for an approved booking.
+    match /payments/{paymentId} {
+      allow read: if isAdmin()
+        || (
+          isSignedIn()
+          && resource.data.customerId == request.auth.uid
+        )
+        || (
+          isSignedIn()
+          && resource.data.ownerId == request.auth.uid
+        );
+
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly([
+          'bookingId',
+          'customerId',
+          'ownerId',
+          'totalAmount',
+          'commissionAmount',
+          'ownerAmount',
+          'totalAmountPaise',
+          'commissionAmountPaise',
+          'ownerSharePaise',
+          'paymentMethod',
+          'paymentStatus',
+          'paymentMode',
+          'customerName',
+          'customerPhone',
+          'hallId',
+          'hallName',
+          'eventDate',
+          'createdAt',
+          'submittedAt',
+          'transactionReference',
+          'senderNumber',
+          'paymentNote',
+          'proofStoragePath'
+        ])
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.bookingId is string
+        && existsAfter(
+          /databases/$(database)/documents/bookings/$(request.resource.data.bookingId)
+        )
+        && bookingAfter(request.resource.data.bookingId).userId == request.auth.uid
+        && request.resource.data.ownerId == bookingAfter(
+          request.resource.data.bookingId
+        ).ownerId
+        && bookingAfter(request.resource.data.bookingId).status == 'Approved'
+        && bookingAfter(request.resource.data.bookingId).paymentId == paymentId
+        && request.resource.data.paymentStatus == 'pending_verification'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.submittedAt == request.time
+        && request.resource.data.paymentMode in [
+          'manual_bank_transfer',
+          'manual_easypaisa',
+          'manual_jazzcash',
+          'owner_manual_bank_transfer',
+          'owner_manual_easypaisa',
+          'owner_manual_jazzcash'
+        ]
+        && request.resource.data.paymentMethod in [
+          'Bank Transfer',
+          'Easypaisa',
+          'JazzCash'
+        ]
+        && (
+          (
+            request.resource.data.paymentMethod == 'Bank Transfer'
+            && request.resource.data.paymentMode == 'manual_bank_transfer'
+            && paymentMethodIsEnabled('bank_transfer')
+          )
+          || (
+            request.resource.data.paymentMethod == 'Bank Transfer'
+            && request.resource.data.paymentMode == 'owner_manual_bank_transfer'
+            && ownerPaymentMethodIsEnabled(
+              request.resource.data.ownerId,
+              request.resource.data.bookingId,
+              'bank_transfer'
+            )
+          )
+          || (
+            request.resource.data.paymentMethod == 'Easypaisa'
+            && request.resource.data.paymentMode == 'manual_easypaisa'
+            && paymentMethodIsEnabled('easypaisa')
+          )
+          || (
+            request.resource.data.paymentMethod == 'Easypaisa'
+            && request.resource.data.paymentMode == 'owner_manual_easypaisa'
+            && ownerPaymentMethodIsEnabled(
+              request.resource.data.ownerId,
+              request.resource.data.bookingId,
+              'easypaisa'
+            )
+          )
+          || (
+            request.resource.data.paymentMethod == 'JazzCash'
+            && request.resource.data.paymentMode == 'manual_jazzcash'
+            && paymentMethodIsEnabled('jazzcash')
+          )
+          || (
+            request.resource.data.paymentMethod == 'JazzCash'
+            && request.resource.data.paymentMode == 'owner_manual_jazzcash'
+            && ownerPaymentMethodIsEnabled(
+              request.resource.data.ownerId,
+              request.resource.data.bookingId,
+              'jazzcash'
+            )
+          )
+        )
+        && (
+          (
+            request.resource.data.paymentMode in [
+              'manual_bank_transfer',
+              'manual_easypaisa',
+              'manual_jazzcash'
+            ]
+            && bookingAfter(request.resource.data.bookingId).paymentStatus
+              == 'Pending Verification'
+            && (
+              !('proofStoragePath' in request.resource.data)
+              || request.resource.data.proofStoragePath
+                == 'payment_proofs/' + request.auth.uid + '/' + paymentId + '/proof'
+            )
+          )
+          || (
+            request.resource.data.paymentMode in [
+              'owner_manual_bank_transfer',
+              'owner_manual_easypaisa',
+              'owner_manual_jazzcash'
+            ]
+            && bookingAfter(request.resource.data.bookingId).paymentStatus
+              == 'Verification Pending'
+            && (
+              !('proofStoragePath' in request.resource.data)
+              || request.resource.data.proofStoragePath
+                == 'payment_proofs/' + request.auth.uid + '/' + paymentId + '/proof'
+            )
+            && request.resource.data.senderNumber is string
+            && request.resource.data.senderNumber.size() >= 8
+            && request.resource.data.senderNumber.size() <= 25
+            && request.resource.data.transactionReference is string
+            && request.resource.data.transactionReference.size() > 0
+            && request.resource.data.transactionReference.size() <= 120
+          )
+        )
+        && (
+          !('transactionReference' in request.resource.data)
+          || (
+            request.resource.data.transactionReference is string
+            && request.resource.data.transactionReference.size() <= 120
+          )
+        )
+        && (
+          !('paymentNote' in request.resource.data)
+          || (
+            request.resource.data.paymentNote is string
+            && request.resource.data.paymentNote.size() <= 500
+          )
+        )
+        && (
+          !('customerPhone' in request.resource.data)
+          || (
+            request.resource.data.customerPhone is string
+            && request.resource.data.customerPhone.size() <= 40
+          )
+        )
+        && (
+          !('hallId' in request.resource.data)
+          || request.resource.data.hallId
+            == bookingAfter(request.resource.data.bookingId).hallId
+        )
+        && (
+          !('eventDate' in request.resource.data)
+          || request.resource.data.eventDate is timestamp
+        )
+        && request.resource.data.totalAmount is number
+        && request.resource.data.totalAmount > 0
+        && request.resource.data.totalAmount
+          == bookingAfter(request.resource.data.bookingId).totalPrice
+        && (
+          request.resource.data.paymentMode in [
+            'owner_manual_bank_transfer',
+            'owner_manual_easypaisa',
+            'owner_manual_jazzcash'
+          ]
+          ? (
+            bookingAfter(request.resource.data.bookingId).totalPrice is int
+            && bookingAfter(request.resource.data.bookingId).totalPrice > 0
+            && bookingAfter(request.resource.data.bookingId).totalPrice
+              <= 1000000000000
+            && request.resource.data.totalAmountPaise is int
+            && request.resource.data.totalAmountPaise
+              == bookingAfter(request.resource.data.bookingId).totalPrice * 100
+            && request.resource.data.commissionAmountPaise is int
+            && request.resource.data.commissionAmountPaise >= 0
+            && 100 * request.resource.data.commissionAmountPaise
+              - 3 * request.resource.data.totalAmountPaise >= -49
+            && 100 * request.resource.data.commissionAmountPaise
+              - 3 * request.resource.data.totalAmountPaise <= 50
+            && request.resource.data.ownerSharePaise is int
+            && request.resource.data.ownerSharePaise
+              == request.resource.data.totalAmountPaise
+                - request.resource.data.commissionAmountPaise
+            && !('commissionAmount' in request.resource.data)
+            && !('ownerAmount' in request.resource.data)
+          )
+          : (
+            request.resource.data.commissionAmount is number
+            && request.resource.data.commissionAmount >= 0
+            && request.resource.data.commissionAmount
+              <= request.resource.data.totalAmount
+            && request.resource.data.ownerAmount is number
+            && request.resource.data.ownerAmount >= 0
+            && request.resource.data.commissionAmount
+              + request.resource.data.ownerAmount
+              == request.resource.data.totalAmount
+          )
+        );
+
+      allow update: if (
+        isAdmin()
+        && resource.data.paymentStatus == 'pending_verification'
+        && resource.data.paymentMethod in [
+          'Bank Transfer',
+          'Easypaisa',
+          'JazzCash'
+        ]
+        && resource.data.paymentMode in [
+          'manual_bank_transfer',
+          'manual_easypaisa',
+          'manual_jazzcash'
+        ]
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'paymentStatus',
+          'rejectionReason',
+          'reviewedBy',
+          'reviewedAt',
+          'updatedAt'
+        ])
+        && request.resource.data.reviewedBy == request.auth.uid
+        && request.resource.data.reviewedAt == request.time
+        && request.resource.data.paymentStatus in ['success', 'failed']
+        && existsAfter(
+          /databases/$(database)/documents/bookings/$(resource.data.bookingId)
+        )
+        && (
+          (
+            request.resource.data.paymentStatus == 'success'
+            && getAfter(
+              /databases/$(database)/documents/bookings/$(resource.data.bookingId)
+            ).data.status == 'Confirmed'
+            && getAfter(
+              /databases/$(database)/documents/bookings/$(resource.data.bookingId)
+            ).data.paymentStatus == 'Paid'
+            && getAfter(
+              /databases/$(database)/documents/bookings/$(resource.data.bookingId)
+            ).data.paymentId == paymentId
+          )
+          || (
+            request.resource.data.paymentStatus == 'failed'
+            && getAfter(
+              /databases/$(database)/documents/bookings/$(resource.data.bookingId)
+            ).data.status == 'Approved'
+            && getAfter(
+              /databases/$(database)/documents/bookings/$(resource.data.bookingId)
+            ).data.paymentStatus == 'Pending'
+            && !(
+              'paymentId' in getAfter(
+                /databases/$(database)/documents/bookings/$(resource.data.bookingId)
+              ).data
+            )
+          )
+        )
+      )
+        || (
+          isSignedIn()
+          && resource.data.ownerId == request.auth.uid
+          && resource.data.paymentStatus == 'pending_verification'
+          && resource.data.paymentMode in [
+            'owner_manual_bank_transfer',
+            'owner_manual_easypaisa',
+            'owner_manual_jazzcash'
+          ]
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'paymentStatus',
+            'rejectionReason',
+            'reviewedBy',
+            'reviewedAt',
+            'updatedAt'
+          ])
+          && request.resource.data.reviewedBy == request.auth.uid
+          && request.resource.data.reviewedAt == request.time
+          && request.resource.data.paymentStatus in ['success', 'rejected']
+          && (
+            request.resource.data.paymentStatus != 'rejected'
+            || (
+              request.resource.data.rejectionReason is string
+              && request.resource.data.rejectionReason.size() > 0
+              && request.resource.data.rejectionReason.size() <= 500
+            )
+          )
+          && existsAfter(
+            /databases/$(database)/documents/bookings/$(resource.data.bookingId)
+          )
+          && getAfter(
+            /databases/$(database)/documents/bookings/$(resource.data.bookingId)
+          ).data.ownerId == request.auth.uid
+          && getAfter(
+            /databases/$(database)/documents/bookings/$(resource.data.bookingId)
+          ).data.userId == resource.data.customerId
+          && getAfter(
+            /databases/$(database)/documents/bookings/$(resource.data.bookingId)
+          ).data.hallId == resource.data.hallId
+          && (
+            (
+              request.resource.data.paymentStatus == 'success'
+              && getAfter(
+                /databases/$(database)/documents/bookings/$(resource.data.bookingId)
+              ).data.status == 'Confirmed'
+              && getAfter(
+                /databases/$(database)/documents/bookings/$(resource.data.bookingId)
+              ).data.paymentStatus == 'Paid'
+              && getAfter(
+                /databases/$(database)/documents/bookings/$(resource.data.bookingId)
+              ).data.paymentId == paymentId
+            )
+            || (
+              request.resource.data.paymentStatus == 'rejected'
+              && getAfter(
+                /databases/$(database)/documents/bookings/$(resource.data.bookingId)
+              ).data.status == 'Approved'
+              && getAfter(
+                /databases/$(database)/documents/bookings/$(resource.data.bookingId)
+              ).data.paymentStatus == 'Rejected'
+              && !(
+                'paymentId' in getAfter(
+                  /databases/$(database)/documents/bookings/$(resource.data.bookingId)
+                ).data
+              )
+            )
+          )
+        );
+      allow delete: if false;
+    }
+
+    // AVAILABILITY
+    match /availability/{availabilityId} {
+
+      // Signed-in users can view availability.
+      allow read: if isSignedIn();
+
+      // Owners maintain availability; customers reserve a pending request
+      // in the same transaction that creates its booking.
+      allow create: if isSignedIn()
+        && (
+          request.resource.data.ownerId == request.auth.uid
+          || (
+            request.resource.data.status == 'Pending'
+            && request.resource.data.bookingId is string
+            && existsAfter(
+              /databases/$(database)/documents/bookings/$(request.resource.data.bookingId)
+            )
+            && bookingAfter(request.resource.data.bookingId).userId
+              == request.auth.uid
+            && bookingAfter(request.resource.data.bookingId).hallId
+              == request.resource.data.hallId
+            && bookingAfter(request.resource.data.bookingId).ownerId
+              == request.resource.data.ownerId
+            && bookingAfter(request.resource.data.bookingId).status == 'Pending'
+          )
+        );
+
+      allow update: if isAdmin()
+        || (
+          isSignedIn()
+          && resource.data.ownerId == request.auth.uid
+          && request.resource.data.ownerId == resource.data.ownerId
+        )
+        || (
+          isSignedIn()
+          && resource.data.status == 'Available'
+          && request.resource.data.status == 'Pending'
+          && request.resource.data.bookingId is string
+          && existsAfter(
+            /databases/$(database)/documents/bookings/$(request.resource.data.bookingId)
+          )
+          && bookingAfter(request.resource.data.bookingId).userId
+            == request.auth.uid
+          && bookingAfter(request.resource.data.bookingId).hallId
+            == resource.data.hallId
+          && bookingAfter(request.resource.data.bookingId).ownerId
+            == resource.data.ownerId
+          && bookingAfter(request.resource.data.bookingId).status == 'Pending'
+        )
+        || (
+          isSignedIn()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'bookingId',
+            'date',
+            'status',
+            'updatedAt'
+          ])
+          && resource.data.bookingId is string
+          && request.resource.data.status == 'Available'
+          && exists(
+            /databases/$(database)/documents/bookings/$(resource.data.bookingId)
+          )
+          && booking(resource.data.bookingId).userId == request.auth.uid
+          && booking(resource.data.bookingId).status in [
+            'Pending',
+            'Approved'
+          ]
+          && existsAfter(
+            /databases/$(database)/documents/bookings/$(resource.data.bookingId)
+          )
+          && bookingAfter(resource.data.bookingId).status == 'Cancelled'
+        );
+      allow delete: if isAdmin()
+        || (
+          isSignedIn()
+          && resource.data.ownerId == request.auth.uid
+        );
+    }
+
+    // REVIEWS
+    match /reviews/{reviewId} {
+
+      // Signed-in users can read reviews.
+      allow read: if isSignedIn();
+
+      // A user can create a review using their own UID.
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid;
+
+      // Only admin or the review author can update or delete it.
+      allow update, delete: if isAdmin()
+        || (
+          isSignedIn()
+          && resource.data.userId == request.auth.uid
+        );
+    }
+
+    // User notifications are visible and manageable only by their recipient.
+    match /users/{recipientId}/notifications/{notificationId} {
+      allow read, update, delete: if isOwner(recipientId) || isAdmin();
+      allow create: if isAdmin()
+        || (
+          isSignedIn()
+          && request.resource.data.userId == recipientId
+          && request.resource.data.isRead == false
+          && request.resource.data.bookingId is string
+          && exists(
+            /databases/$(database)/documents/bookings/$(request.resource.data.bookingId)
+          )
+          && (
+            (
+              booking(request.resource.data.bookingId).userId == request.auth.uid
+              && recipientId in [
+                booking(request.resource.data.bookingId).userId,
+                booking(request.resource.data.bookingId).ownerId
+              ]
+              && booking(request.resource.data.bookingId).status in [
+                'Pending',
+                'Approved',
+                'Rejected',
+                'Cancelled'
+              ]
+            )
+            || (
+              booking(request.resource.data.bookingId).ownerId == request.auth.uid
+              && recipientId in [
+                booking(request.resource.data.bookingId).userId,
+                booking(request.resource.data.bookingId).ownerId
+              ]
+              && booking(request.resource.data.bookingId).status in [
+                'Approved',
+                'Rejected',
+                'Completed',
+                'Cancelled',
+                'Confirmed'
+              ]
+            )
+          )
+        );
+    }
+
+    // Admin notifications are visible and manageable only by admins.
+    // Signed-in users may create notifications tied to their own UID.
+    match /admin_notifications/{notificationId} {
+      allow read, update, delete: if isAdmin();
+      allow create: if isSignedIn()
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.isRead == false
+        && request.resource.data.type == 'review'
+        && request.resource.data.relatedId is string
+        && exists(
+          /databases/$(database)/documents/reviews/$(request.resource.data.relatedId)
+        )
+        && get(
+          /databases/$(database)/documents/reviews/$(request.resource.data.relatedId)
+        ).data.userId == request.auth.uid;
+    }
+
+    // A commission can only be created atomically with its matching Owner
+    // payment verification. Every amount is validated here in integer paise.
+    match /commissions/{commissionId} {
+      allow get: if isAdmin()
+        || (
+          isHallOwner()
+          && (
+            (
+              exists(
+                /databases/$(database)/documents/commissions/$(commissionId)
+              )
+              && resource.data.ownerId == request.auth.uid
+            )
+            || (
+              !exists(
+                /databases/$(database)/documents/commissions/$(commissionId)
+              )
+              && exists(
+                /databases/$(database)/documents/bookings/$(commissionId)
+              )
+              && booking(commissionId).ownerId == request.auth.uid
+            )
+          )
+        );
+      allow list: if isAdmin()
+        || (
+          isHallOwner()
+          && resource.data.ownerId == request.auth.uid
+        );
+
+      allow create: if isHallOwner()
+        && request.auth.uid == request.resource.data.ownerId
+        && commissionId == request.resource.data.bookingId
+        && request.resource.data.keys().hasOnly([
+          'bookingId',
+          'hallId',
+          'ownerId',
+          'ownerName',
+          'customerId',
+          'customerName',
+          'hallName',
+          'totalBookingAmountPaise',
+          'commissionRate',
+          'commissionAmountPaise',
+          'ownerSharePaise',
+          'customerPaymentStatus',
+          'status',
+          'commissionStatus',
+          'paymentId',
+          'receivedAmountPaise',
+          'pendingSettlementId',
+          'pendingAmountPaise',
+          'createdAt',
+          'updatedAt'
+        ])
+        && !exists(
+          /databases/$(database)/documents/commissions/$(commissionId)
+        )
+        && exists(
+          /databases/$(database)/documents/bookings/$(commissionId)
+        )
+        && booking(commissionId).ownerId == request.auth.uid
+        && booking(commissionId).totalPrice is int
+        && booking(commissionId).totalPrice > 0
+        && booking(commissionId).totalPrice <= 1000000000000
+        && request.resource.data.totalBookingAmountPaise
+          == booking(commissionId).totalPrice * 100
+        && request.resource.data.bookingId == commissionId
+        && request.resource.data.hallId == booking(commissionId).hallId
+        && request.resource.data.customerId == booking(commissionId).userId
+        && request.resource.data.customerName == booking(commissionId).customerName
+        && request.resource.data.hallName == booking(commissionId).hallName
+        && request.resource.data.ownerId == booking(commissionId).ownerId
+        && request.resource.data.commissionRate == 3
+        && request.resource.data.commissionAmountPaise is int
+        && request.resource.data.commissionAmountPaise >= 0
+        && 100 * request.resource.data.commissionAmountPaise
+          - 3 * request.resource.data.totalBookingAmountPaise >= -49
+        && 100 * request.resource.data.commissionAmountPaise
+          - 3 * request.resource.data.totalBookingAmountPaise <= 50
+        && request.resource.data.ownerSharePaise is int
+        && request.resource.data.ownerSharePaise
+          == request.resource.data.totalBookingAmountPaise
+            - request.resource.data.commissionAmountPaise
+        && request.resource.data.paymentId is string
+        && existsAfter(
+          /databases/$(database)/documents/payments/$(request.resource.data.paymentId)
+        )
+        && getAfter(
+          /databases/$(database)/documents/payments/$(request.resource.data.paymentId)
+        ).data.bookingId == commissionId
+        && getAfter(
+          /databases/$(database)/documents/payments/$(request.resource.data.paymentId)
+        ).data.ownerId == request.auth.uid
+        && getAfter(
+          /databases/$(database)/documents/payments/$(request.resource.data.paymentId)
+        ).data.paymentMode in [
+          'owner_manual_bank_transfer',
+          'owner_manual_easypaisa',
+          'owner_manual_jazzcash'
+        ]
+        && getAfter(
+          /databases/$(database)/documents/payments/$(request.resource.data.paymentId)
+        ).data.paymentStatus == 'success'
+        && getAfter(
+          /databases/$(database)/documents/payments/$(request.resource.data.paymentId)
+        ).data.reviewedBy == request.auth.uid
+        && getAfter(
+          /databases/$(database)/documents/payments/$(request.resource.data.paymentId)
+        ).data.totalAmount == booking(commissionId).totalPrice
+        && existsAfter(
+          /databases/$(database)/documents/bookings/$(commissionId)
+        )
+        && bookingAfter(commissionId).status == 'Confirmed'
+        && bookingAfter(commissionId).paymentStatus == 'Paid'
+        && bookingAfter(commissionId).paymentId
+          == request.resource.data.paymentId
+        && request.resource.data.customerPaymentStatus == 'success'
+        && request.resource.data.status == 'pending'
+        && request.resource.data.commissionStatus == 'pending'
+        && request.resource.data.receivedAmountPaise == 0
+        && request.resource.data.pendingSettlementId == ''
+        && request.resource.data.pendingAmountPaise == 0
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if (
+        isHallOwner()
+        && resource.data.ownerId == request.auth.uid
+        && resource.data.status in ['pending', 'partially_received']
+        && resource.data.get('pendingSettlementId', '') == ''
+        && resource.data.get('pendingAmountPaise', 0) == 0
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'pendingSettlementId',
+          'pendingAmountPaise',
+          'status',
+          'commissionStatus',
+          'updatedAt'
+        ])
+        && request.resource.data.pendingSettlementId is string
+        && request.resource.data.pendingSettlementId.size() > 0
+        && request.resource.data.pendingAmountPaise is int
+        && request.resource.data.pendingAmountPaise > 0
+        && request.resource.data.pendingAmountPaise
+          <= resource.data.commissionAmountPaise
+            - resource.data.get('receivedAmountPaise', 0)
+        && request.resource.data.status == 'submitted'
+        && request.resource.data.commissionStatus == 'submitted'
+        && request.resource.data.updatedAt == request.time
+        && existsAfter(
+          /databases/$(database)/documents/settlements/$(request.resource.data.pendingSettlementId)
+        )
+        && getAfter(
+          /databases/$(database)/documents/settlements/$(request.resource.data.pendingSettlementId)
+        ).data.settlementId == request.resource.data.pendingSettlementId
+        && getAfter(
+          /databases/$(database)/documents/settlements/$(request.resource.data.pendingSettlementId)
+        ).data.commissionId == commissionId
+        && getAfter(
+          /databases/$(database)/documents/settlements/$(request.resource.data.pendingSettlementId)
+        ).data.ownerId == request.auth.uid
+        && getAfter(
+          /databases/$(database)/documents/settlements/$(request.resource.data.pendingSettlementId)
+        ).data.amountPaise == request.resource.data.pendingAmountPaise
+        && getAfter(
+          /databases/$(database)/documents/settlements/$(request.resource.data.pendingSettlementId)
+        ).data.status == 'pending_verification'
+      )
+        || (
+          isAdmin()
+          && request.auth.uid != resource.data.ownerId
+          && resource.data.pendingSettlementId is string
+          && resource.data.pendingSettlementId.size() > 0
+          && resource.data.pendingAmountPaise is int
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'receivedAmountPaise',
+            'pendingSettlementId',
+            'pendingAmountPaise',
+            'status',
+            'commissionStatus',
+            'verifiedBy',
+            'verifiedAt',
+            'updatedAt'
+          ])
+          && request.resource.data.pendingSettlementId == ''
+          && request.resource.data.pendingAmountPaise == 0
+          && request.resource.data.updatedAt == request.time
+          && exists(
+            /databases/$(database)/documents/settlements/$(resource.data.pendingSettlementId)
+          )
+          && get(
+            /databases/$(database)/documents/settlements/$(resource.data.pendingSettlementId)
+          ).data.status == 'pending_verification'
+          && get(
+            /databases/$(database)/documents/settlements/$(resource.data.pendingSettlementId)
+          ).data.commissionId == commissionId
+          && get(
+            /databases/$(database)/documents/settlements/$(resource.data.pendingSettlementId)
+          ).data.ownerId == resource.data.ownerId
+          && get(
+            /databases/$(database)/documents/settlements/$(resource.data.pendingSettlementId)
+          ).data.amountPaise == resource.data.pendingAmountPaise
+          && existsAfter(
+            /databases/$(database)/documents/settlements/$(resource.data.pendingSettlementId)
+          )
+          && (
+            (
+              getAfter(
+                /databases/$(database)/documents/settlements/$(resource.data.pendingSettlementId)
+              ).data.status == 'received'
+              && request.resource.data.receivedAmountPaise
+                == resource.data.get('receivedAmountPaise', 0)
+                  + resource.data.pendingAmountPaise
+              && request.resource.data.receivedAmountPaise
+                <= resource.data.commissionAmountPaise
+              && request.resource.data.status
+                == (
+                  request.resource.data.receivedAmountPaise
+                    == resource.data.commissionAmountPaise
+                    ? 'received'
+                    : 'partially_received'
+                )
+              && request.resource.data.commissionStatus
+                == request.resource.data.status
+              && getAfter(
+                /databases/$(database)/documents/settlements/$(resource.data.pendingSettlementId)
+              ).data.reviewedBy == request.auth.uid
+              && getAfter(
+                /databases/$(database)/documents/settlements/$(resource.data.pendingSettlementId)
+              ).data.verifiedBy == request.auth.uid
+              && (
+                request.resource.data.receivedAmountPaise
+                  == resource.data.commissionAmountPaise
+                ? (
+                  request.resource.data.verifiedBy == request.auth.uid
+                  && request.resource.data.verifiedAt == request.time
+                )
+                : !('verifiedBy' in request.resource.data)
+              )
+            )
+            || (
+              getAfter(
+                /databases/$(database)/documents/settlements/$(resource.data.pendingSettlementId)
+              ).data.status == 'rejected'
+              && request.resource.data.receivedAmountPaise
+                == resource.data.get('receivedAmountPaise', 0)
+              && request.resource.data.status
+                == (
+                  request.resource.data.receivedAmountPaise > 0
+                  ? 'partially_received'
+                  : 'pending'
+                )
+              && request.resource.data.commissionStatus
+                == request.resource.data.status
+              && getAfter(
+                /databases/$(database)/documents/settlements/$(resource.data.pendingSettlementId)
+              ).data.reviewedBy == request.auth.uid
+            )
+          )
+        );
+      allow delete: if false;
+    }
+
+    // Owner submissions and Admin decisions are coupled to commission ledger
+    // updates in the same Firestore transaction and validated on the server.
+    match /settlements/{settlementId} {
+      allow read: if isAdmin()
+        || (
+          isHallOwner()
+          && resource.data.ownerId == request.auth.uid
+        );
+
+      allow create: if isHallOwner()
+        && request.resource.data.keys().hasOnly([
+          'settlementId',
+          'commissionId',
+          'bookingId',
+          'ownerId',
+          'amountPaise',
+          'paymentMethod',
+          'senderAccount',
+          'transactionReference',
+          'paymentNote',
+          'status',
+          'submittedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && request.resource.data.settlementId == settlementId
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.commissionId is string
+        && exists(
+          /databases/$(database)/documents/commissions/$(request.resource.data.commissionId)
+        )
+        && get(
+          /databases/$(database)/documents/commissions/$(request.resource.data.commissionId)
+        ).data.ownerId == request.auth.uid
+        && request.resource.data.bookingId == get(
+          /databases/$(database)/documents/commissions/$(request.resource.data.commissionId)
+        ).data.bookingId
+        && getAfter(
+          /databases/$(database)/documents/commissions/$(request.resource.data.commissionId)
+        ).data.pendingSettlementId == settlementId
+        && getAfter(
+          /databases/$(database)/documents/commissions/$(request.resource.data.commissionId)
+        ).data.pendingAmountPaise == request.resource.data.amountPaise
+        && request.resource.data.amountPaise is int
+        && request.resource.data.amountPaise > 0
+        && request.resource.data.amountPaise
+          <= get(
+            /databases/$(database)/documents/commissions/$(request.resource.data.commissionId)
+          ).data.commissionAmountPaise
+            - get(
+              /databases/$(database)/documents/commissions/$(request.resource.data.commissionId)
+            ).data.get('receivedAmountPaise', 0)
+        && get(
+          /databases/$(database)/documents/commissions/$(request.resource.data.commissionId)
+        ).data.get('pendingSettlementId', '') == ''
+        && get(
+          /databases/$(database)/documents/commissions/$(request.resource.data.commissionId)
+        ).data.get('pendingAmountPaise', 0) == 0
+        && request.resource.data.paymentMethod in [
+          'Easypaisa',
+          'JazzCash',
+          'Bank Transfer'
+        ]
+        && (
+          (
+            request.resource.data.paymentMethod == 'Easypaisa'
+            && paymentMethodIsConfigured('easypaisa')
+          )
+          || (
+            request.resource.data.paymentMethod == 'JazzCash'
+            && paymentMethodIsConfigured('jazzcash')
+          )
+          || (
+            request.resource.data.paymentMethod == 'Bank Transfer'
+            && paymentMethodIsConfigured('bank_transfer')
+          )
+        )
+        && request.resource.data.senderAccount is string
+        && request.resource.data.senderAccount.size() >= 8
+        && request.resource.data.senderAccount.size() <= 40
+        && request.resource.data.transactionReference is string
+        && request.resource.data.transactionReference.size() > 0
+        && request.resource.data.transactionReference.size() <= 120
+        && (
+          !('paymentNote' in request.resource.data)
+          || (
+            request.resource.data.paymentNote is string
+            && request.resource.data.paymentNote.size() <= 500
+          )
+        )
+        && request.resource.data.status == 'pending_verification'
+        && request.resource.data.submittedAt == request.time
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && request.auth.uid != resource.data.ownerId
+        && resource.data.status == 'pending_verification'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status',
+          'rejectionReason',
+          'reviewedBy',
+          'verifiedBy',
+          'reviewedAt',
+          'updatedAt'
+        ])
+        && request.resource.data.reviewedBy == request.auth.uid
+        && request.resource.data.reviewedAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && existsAfter(
+          /databases/$(database)/documents/commissions/$(resource.data.commissionId)
+        )
+        && (
+          (
+            request.resource.data.status == 'received'
+            && request.resource.data.verifiedBy == request.auth.uid
+            && getAfter(
+              /databases/$(database)/documents/commissions/$(resource.data.commissionId)
+            ).data.receivedAmountPaise
+              == get(
+                /databases/$(database)/documents/commissions/$(resource.data.commissionId)
+              ).data.get('receivedAmountPaise', 0)
+                + resource.data.amountPaise
+            && getAfter(
+              /databases/$(database)/documents/commissions/$(resource.data.commissionId)
+            ).data.pendingSettlementId == ''
+            && getAfter(
+              /databases/$(database)/documents/commissions/$(resource.data.commissionId)
+            ).data.pendingAmountPaise == 0
+            && !('rejectionReason' in request.resource.data)
+          )
+          || (
+            request.resource.data.status == 'rejected'
+            && request.resource.data.rejectionReason is string
+            && request.resource.data.rejectionReason.size() > 0
+            && request.resource.data.rejectionReason.size() <= 500
+            && !('verifiedBy' in request.resource.data)
+            && getAfter(
+              /databases/$(database)/documents/commissions/$(resource.data.commissionId)
+            ).data.receivedAmountPaise
+              == get(
+                /databases/$(database)/documents/commissions/$(resource.data.commissionId)
+              ).data.get('receivedAmountPaise', 0)
+            && getAfter(
+              /databases/$(database)/documents/commissions/$(resource.data.commissionId)
+            ).data.pendingSettlementId == ''
+            && getAfter(
+              /databases/$(database)/documents/commissions/$(resource.data.commissionId)
+            ).data.pendingAmountPaise == 0
+          )
+        );
+      allow delete: if false;
+    }
+
+    // PROJECTS
+    match /projects/{projectId} {
+
+      // Project information is publicly readable.
+      allow read: if true;
+
+      // Only admins can create, update, or delete projects.
+      allow write: if isAdmin();
+    }
+  }
+}

@@ -1,0 +1,2 @@
+import 'package:flutter/material.dart';
+class MyHallsScreen extends StatelessWidget { const MyHallsScreen({super.key}); @override Widget build(BuildContext context) => Scaffold(appBar: AppBar(title: const Text('My halls')), body: ListView(children: const [ListTile(leading: Icon(Icons.apartment), title: Text('The Olive Courtyard'), subtitle: Text('450 guests')), ListTile(leading: Icon(Icons.apartment), title: Text('Noor Grand Ballroom'), subtitle: Text('700 guests'))])); }

@@ -1,0 +1,2 @@
+import 'package:flutter/material.dart';
+class IncomeScreen extends StatelessWidget { const IncomeScreen({super.key}); @override Widget build(BuildContext context) => Scaffold(appBar: AppBar(title: const Text('Income')), body: Center(child: Text('PKR 840,000', style: Theme.of(context).textTheme.displaySmall))); }

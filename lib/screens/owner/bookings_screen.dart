@@ -1,0 +1,2 @@
+import 'package:flutter/material.dart';
+class BookingsScreen extends StatelessWidget { const BookingsScreen({super.key}); @override Widget build(BuildContext context) => Scaffold(appBar: AppBar(title: const Text('Bookings')), body: ListView(children: const [ListTile(leading: Icon(Icons.event), title: Text('Areeba Khan'), subtitle: Text('The Olive Courtyard - 12 Dec 2026'), trailing: Text('Pending')), ListTile(leading: Icon(Icons.event), title: Text('Hamza Ali'), subtitle: Text('Noor Grand Ballroom - 19 Dec 2026'), trailing: Text('Confirmed'))])); }

@@ -1,0 +1,2 @@
+import 'package:flutter/material.dart';
+class BookingPredictionScreen extends StatelessWidget { const BookingPredictionScreen({super.key}); @override Widget build(BuildContext context) => Scaffold(appBar: AppBar(title: const Text('Booking predictions')), body: const Center(child: Text('Booking demand predictions will appear here.'))); }

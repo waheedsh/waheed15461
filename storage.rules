@@ -1,0 +1,71 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isAdmin() {
+      return request.auth != null
+        && firestore.exists(
+          /databases/(default)/documents/users/$(request.auth.uid)
+        )
+        && firestore.get(
+          /databases/(default)/documents/users/$(request.auth.uid)
+        ).data.role is string
+        && firestore.get(
+          /databases/(default)/documents/users/$(request.auth.uid)
+        ).data.role.lower() == 'admin';
+    }
+
+    function isPaymentOwner(customerId, paymentId) {
+      return request.auth != null
+        && firestore.exists(
+          /databases/(default)/documents/payments/$(paymentId)
+        )
+        && firestore.get(
+          /databases/(default)/documents/payments/$(paymentId)
+        ).data.customerId == customerId
+        && firestore.get(
+          /databases/(default)/documents/payments/$(paymentId)
+        ).data.ownerId == request.auth.uid
+        && firestore.get(
+          /databases/(default)/documents/payments/$(paymentId)
+        ).data.proofStoragePath
+          == 'payment_proofs/' + customerId + '/' + paymentId + '/proof';
+    }
+
+    match /payment_proofs/{customerId}/{paymentId}/{fileName} {
+      allow read: if request.auth != null
+        && (
+          request.auth.uid == customerId
+          || isAdmin()
+          || isPaymentOwner(customerId, paymentId)
+        );
+
+      allow create: if request.auth != null
+        && request.auth.uid == customerId
+        && fileName == 'proof'
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+
+      allow update: if false;
+
+      allow delete: if request.auth != null
+        && request.auth.uid == customerId
+        && !firestore.exists(
+          /databases/(default)/documents/payments/$(paymentId)
+        );
+    }
+
+    match /commission_settlement_proofs/{ownerId}/{settlementId}/{fileName} {
+      allow read: if request.auth != null
+        && (request.auth.uid == ownerId || isAdmin());
+      allow create: if request.auth != null
+        && request.auth.uid == ownerId
+        && fileName == 'proof'
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow update, delete: if false;
+    }
+  }
+}
